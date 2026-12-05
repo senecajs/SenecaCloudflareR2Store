@@ -3,6 +3,8 @@
 import Os from 'os'
 import Path from 'path'
 import Fsp from 'fs/promises'
+import { describe, test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
 
 import Seneca from 'seneca'
 import type {} from '@seneca/entity'
@@ -22,10 +24,14 @@ const S3_BUCKET = process.env.SENECA_TEST_S3_BUCKET || 'test-bucket'
 
 const describeS3 = S3_ENDPOINT ? describe : describe.skip
 
+// npm test runs this file compiled, from dist-test/test. The Worker bundle
+// resolves its imports from test/, so it bundles the store from src/.
+const TEST_DIR = Path.join(__dirname, '..', '..', 'test')
+
 let mf: Miniflare
 let folder: string
 
-beforeAll(async () => {
+before(async () => {
   folder = await tmpFolder()
   mf = new Miniflare({
     modules: true,
@@ -34,46 +40,53 @@ beforeAll(async () => {
   })
 })
 
-afterAll(async () => {
+after(async () => {
   await mf.dispose()
   await Fsp.rm(folder, { recursive: true, force: true })
 })
 
 describe('CloudflareR2Store', () => {
   test('load-plugin', async () => {
-    expect(CloudflareR2Store).toBeDefined()
-    expect(CloudflareR2StoreDoc).toBeDefined()
+    assert.notEqual(CloudflareR2Store, undefined)
+    assert.notEqual(CloudflareR2StoreDoc, undefined)
 
     const seneca = await makeSeneca('local')
 
-    expect(seneca.export('CloudflareR2Store/native')).toBeDefined()
-    expect(seneca.export('CloudflareR2Store/native')().client).toBeDefined()
+    assert.notEqual(seneca.export('CloudflareR2Store/native'), undefined)
+    assert.notEqual(
+      seneca.export('CloudflareR2Store/native')().client,
+      undefined,
+    )
     await seneca.close()
   })
 
   test('utils.makeR2Key', async () => {
-    const { makeR2Key } = CloudflareR2Store['utils']
+    const { makeR2Key } = (CloudflareR2Store as any).utils
 
     const seneca = Seneca({ legacy: false }).test().use('@seneca/entity')
     await seneca.ready()
     const ent0 = seneca.make('foo')
     const ent1 = seneca.make('foo/bar')
 
-    expect(
+    assert.equal(
       makeR2Key('i0', ent0, { prefix: 'seneca/r2/', suffix: '.json' }, false),
-    ).toEqual('seneca/r2/-/-/foo/i0.json')
+      'seneca/r2/-/-/foo/i0.json',
+    )
 
-    expect(
+    assert.equal(
       makeR2Key('i0', ent1, { prefix: 'seneca/r2/', suffix: '.json' }, false),
-    ).toEqual('seneca/r2/-/foo/bar/i0.json')
+      'seneca/r2/-/foo/bar/i0.json',
+    )
 
-    expect(
+    assert.equal(
       makeR2Key('i0', ent1, { folder: 'mybucket', suffix: '.json' }, false),
-    ).toEqual('mybucket/i0.json')
+      'mybucket/i0.json',
+    )
 
-    expect(
+    assert.equal(
       makeR2Key('i0', ent1, { prefix: 'seneca/r2/', suffix: '' }, true),
-    ).toEqual('seneca/r2/-/foo/bar/i0')
+      'seneca/r2/-/foo/bar/i0',
+    )
   })
 
   test('generate_id option', async () => {
@@ -84,13 +97,13 @@ describe('CloudflareR2Store', () => {
     })
 
     const a = await seneca.entity('gen/item').data$({ x: 1 }).save$()
-    expect(a.id).toEqual('gen-1')
+    assert.equal(a.id, 'gen-1')
 
     // undefined from the option: the entity plugin generates the id.
     const b = await seneca.entity('gen/other').data$({ x: 2 }).save$()
-    expect(typeof b.id).toEqual('string')
-    expect(b.id.length).toBeGreaterThan(0)
-    expect(b.id).not.toMatch(/^gen-/)
+    assert.equal(typeof b.id, 'string')
+    assert.ok(b.id.length > 0)
+    assert.doesNotMatch(b.id, /^gen-/)
     await seneca.close()
   })
 
@@ -107,17 +120,18 @@ describe('CloudflareR2Store', () => {
       .data$({ chunks: [{ text: 'a' }] })
       .save$()
     const loadedChunk = await seneca.entity('doc/chunk').load$(chunk.id)
-    expect(loadedChunk.chunks).toEqual([{ text: 'a' }])
+    assert.deepEqual(loadedChunk.chunks, [{ text: 'a' }])
 
     const buf = Buffer.from([0x0a, 0x0b])
     const file = await seneca.entity('doc/file').data$({ data: buf }).save$()
     const loadedFile = await seneca.entity('doc/file').load$(file.id)
-    expect(Buffer.from(loadedFile.data)).toEqual(buf)
+    assert.deepEqual(Buffer.from(loadedFile.data), buf)
 
     // The bin key has no suffix.
-    expect(
+    assert.deepEqual(
       await Fsp.readFile(Path.join(folder, 'seneca/r2/-/doc/file', file.id)),
-    ).toEqual(buf)
+      buf,
+    )
 
     await seneca.close()
   })
@@ -134,9 +148,10 @@ describe('CloudflareR2Store', () => {
         .use('@seneca/entity')
         .use(CloudflareR2Store, bad)
       await seneca.ready()
-      expect(errs.map((err: any) => err.code)).toEqual([
-        'invalid_plugin_option',
-      ])
+      assert.deepEqual(
+        errs.map((err: any) => err.code),
+        ['invalid_plugin_option'],
+      )
       await seneca.close()
     }
   })
@@ -145,9 +160,11 @@ describe('CloudflareR2Store', () => {
 // The same entity tests run through a local folder, through Miniflare's
 // R2 bucket binding and, when SENECA_TEST_S3_ENDPOINT is set, through the
 // S3-compatible API against a local S3 server.
-describe.each(['local', 'binding'] as const)('crud (%s)', (mode) => {
-  crudTests(mode)
-})
+for (const mode of ['local', 'binding'] as const) {
+  describe(`crud (${mode})`, () => {
+    crudTests(mode)
+  })
+}
 
 describeS3('crud (s3) [needs SENECA_TEST_S3_ENDPOINT]', () => {
   crudTests('s3')
@@ -158,9 +175,9 @@ describeS3('crud (s3) [needs SENECA_TEST_S3_ENDPOINT]', () => {
       { shared: { Bucket: 'no-such-bucket-' + Date.now() } },
       'silent',
     )
-    await expect(s.entity('foo/bar').data$({ x: 1 }).save$()).rejects.toThrow()
-    await expect(s.entity('foo/bar').load$('i0')).rejects.toThrow()
-    await expect(s.entity('foo/bar').remove$('i0')).rejects.toThrow()
+    await assert.rejects(s.entity('foo/bar').data$({ x: 1 }).save$())
+    await assert.rejects(s.entity('foo/bar').load$('i0'))
+    await assert.rejects(s.entity('foo/bar').remove$('i0'))
     await s.close()
   })
 })
@@ -168,11 +185,11 @@ describeS3('crud (s3) [needs SENECA_TEST_S3_ENDPOINT]', () => {
 function crudTests(mode: 'local' | 'binding' | 's3') {
   let seneca: any
 
-  beforeAll(async () => {
+  before(async () => {
     seneca = await makeSeneca(mode)
   })
 
-  afterAll(async () => {
+  after(async () => {
     await seneca.close()
   })
 
@@ -182,11 +199,11 @@ function crudTests(mode: 'local' | 'binding' | 's3') {
       .data$({ x: 1, y: 'hello' })
       .save$()
 
-    expect(ent.id).toBeDefined()
-    expect(ent).toMatchObject({ x: 1, y: 'hello' })
+    assert.notEqual(ent.id, undefined)
+    assert.partialDeepStrictEqual(ent, { x: 1, y: 'hello' })
 
     const loaded = await seneca.entity('foo/bar').load$(ent.id)
-    expect(loaded).toMatchObject({ id: ent.id, x: 1, y: 'hello' })
+    assert.partialDeepStrictEqual(loaded, { id: ent.id, x: 1, y: 'hello' })
   })
 
   test('save with id$ and update', async () => {
@@ -194,23 +211,23 @@ function crudTests(mode: 'local' | 'binding' | 's3') {
       .entity('foo/bar')
       .data$({ id$: 'fixed-' + mode, x: 1 })
       .save$()
-    expect(ent.id).toEqual('fixed-' + mode)
+    assert.equal(ent.id, 'fixed-' + mode)
 
     ent.x = 2
     await ent.save$()
 
     const loaded = await seneca.entity('foo/bar').load$('fixed-' + mode)
-    expect(loaded).toMatchObject({ id: 'fixed-' + mode, x: 2 })
+    assert.partialDeepStrictEqual(loaded, { id: 'fixed-' + mode, x: 2 })
   })
 
   test('load missing returns null', async () => {
     const loaded = await seneca.entity('foo/bar').load$('not-an-id')
-    expect(loaded).toEqual(null)
+    assert.equal(loaded, null)
   })
 
   test('list returns empty array', async () => {
     const list = await seneca.entity('foo/bar').list$({})
-    expect(list).toEqual([])
+    assert.deepEqual(list, [])
   })
 
   test('remove by id', async () => {
@@ -219,7 +236,7 @@ function crudTests(mode: 'local' | 'binding' | 's3') {
     await seneca.entity('foo/bar').remove$(ent.id)
 
     const loaded = await seneca.entity('foo/bar').load$(ent.id)
-    expect(loaded).toEqual(null)
+    assert.equal(loaded, null)
 
     // Removing a missing object is not an error.
     await seneca.entity('foo/bar').remove$(ent.id)
@@ -237,14 +254,15 @@ function crudTests(mode: 'local' | 'binding' | 's3') {
       .entity('foo/chunk')
       .load$({ id: ent.id, jsonl$: 'chunks' })
 
-    expect(loaded.chunks).toEqual([{ text: 'a' }, { text: 'b' }])
+    assert.deepEqual(loaded.chunks, [{ text: 'a' }, { text: 'b' }])
   })
 
   test('jsonl field must be an array', async () => {
     const s = await makeSeneca(mode, {}, 'silent')
-    await expect(
+    await assert.rejects(
       s.entity('foo/chunk').data$({ chunks: 'no' }).save$({ jsonl$: 'chunks' }),
-    ).rejects.toThrow('jsonl field not an array: chunks')
+      { message: /jsonl field not an array: chunks/ },
+    )
     await s.close()
   })
 
@@ -260,7 +278,7 @@ function crudTests(mode: 'local' | 'binding' | 's3') {
       .entity('foo/bin')
       .load$({ id: ent.id, bin$: 'data' })
 
-    expect(Buffer.from(loaded.data)).toEqual(buf)
+    assert.deepEqual(Buffer.from(loaded.data), buf)
 
     // A function value is called for the bytes.
     const fent = await seneca
@@ -270,14 +288,15 @@ function crudTests(mode: 'local' | 'binding' | 's3') {
     const floaded = await seneca
       .entity('foo/bin')
       .load$({ id: fent.id, bin$: 'data' })
-    expect(Buffer.from(floaded.data).toString()).toEqual('xyz')
+    assert.equal(Buffer.from(floaded.data).toString(), 'xyz')
   })
 
   test('bin field must be present', async () => {
     const s = await makeSeneca(mode, {}, 'silent')
-    await expect(
+    await assert.rejects(
       s.entity('foo/bin').data$({ other: 1 }).save$({ bin$: 'data' }),
-    ).rejects.toThrow('bin field not found: data')
+      { message: /bin field not found: data/ },
+    )
     await s.close()
   })
 }
@@ -336,10 +355,10 @@ describe('inside workerd', () => {
     try {
       const res = await worker.dispatchFetch('http://localhost/')
       const out: any = await res.json()
-      expect(out.loaded).toMatchObject({ n: 1 })
-      expect(out.bin).toEqual([1, 2, 3])
-      expect(out.keys).toContain('seneca/r2/-/w/item/' + out.id + '.json')
-      expect(out.gone).toEqual(null)
+      assert.partialDeepStrictEqual(out.loaded, { n: 1 })
+      assert.deepEqual(out.bin, [1, 2, 3])
+      assert.ok(out.keys.includes('seneca/r2/-/w/item/' + out.id + '.json'))
+      assert.equal(out.gone, null)
     } finally {
       await worker.dispose()
     }
@@ -351,7 +370,7 @@ describe('inside workerd', () => {
 // needs through the nodejs_compat flag.
 async function bundleWorker(contents: string) {
   const out = await build({
-    stdin: { contents, resolveDir: __dirname, loader: 'ts' },
+    stdin: { contents, resolveDir: TEST_DIR, loader: 'ts' },
     bundle: true,
     platform: 'node',
     format: 'esm',
