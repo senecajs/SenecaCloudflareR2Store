@@ -259,16 +259,12 @@ function makeS3Client(options: Options): StorageClient {
 
   return {
     async put(key, body) {
-      await s3.send(
-        new PutObjectCommand({ ...shared, Key: key, Body: body }),
-      )
+      await s3.send(new PutObjectCommand({ ...shared, Key: key, Body: body }))
     },
 
     async get(key) {
       try {
-        const res = await s3.send(
-          new GetObjectCommand({ ...shared, Key: key }),
-        )
+        const res = await s3.send(new GetObjectCommand({ ...shared, Key: key }))
         return destreamToBuffer(res.Body)
       } catch (err: any) {
         if ('NoSuchKey' === err.Code || 'NoSuchKey' === err.name) {
@@ -280,9 +276,7 @@ function makeS3Client(options: Options): StorageClient {
 
     async remove(key) {
       try {
-        await s3.send(
-          new DeleteObjectCommand({ ...shared, Key: key }),
-        )
+        await s3.send(new DeleteObjectCommand({ ...shared, Key: key }))
       } catch (err: any) {
         if ('NoSuchKey' === err.Code || 'NoSuchKey' === err.name) {
           return
